@@ -40,6 +40,10 @@ import (
 // Arbitrary limit that triggers a warning on kqueue systems
 const kqueueItemCountThreshold = 10000
 
+// failedScanRetryInterval is how long after a failed scan the whole folder is
+// scanned again, if its rescan interval isn't shorter.
+const failedScanRetryInterval = time.Minute
+
 type folder struct {
 	stateTracker
 	config.FolderConfiguration
@@ -476,8 +480,21 @@ func (f *folder) pull(ctx context.Context) (success bool, err error) {
 	return false, err
 }
 
-func (f *folder) scanSubdirs(ctx context.Context, subDirs []string) error {
+func (f *folder) scanSubdirs(ctx context.Context, subDirs []string) (scanErr error) {
 	f.sl.DebugContext(ctx, "Scanning")
+
+	// What a failed scan should have looked at is not asked for again: the
+	// watcher has handed over its events. Hence scan everything as soon as it
+	// works again, e.g. when there is space on the disk.
+	defer func() {
+		if scanErr != nil && !errors.Is(scanErr, context.Canceled) {
+			retry := failedScanRetryInterval
+			if f.scanInterval > 0 {
+				retry = min(retry, f.scanInterval)
+			}
+			f.scanTimer.Reset(retry)
+		}
+	}()
 
 	oldHash := f.ignores.Hash()
 
@@ -1028,7 +1045,9 @@ func (f *folder) scanTimerFired(ctx context.Context) error {
 		close(f.initialScanFinished)
 	}
 
-	f.Reschedule()
+	if err == nil {
+		f.Reschedule()
+	}
 
 	return err
 }
