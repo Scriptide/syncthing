@@ -49,6 +49,7 @@ func (f *BasicFilesystem) Watch(name string, ignore Matcher, ctx context.Context
 		}
 		return ignore.Match(rel).CanSkipDir()
 	}
+	excludeFromWatch(watchPath, absShouldIgnore)
 	err = notify.WatchWithFilter(watchPath, backendChan, absShouldIgnore, eventMask)
 	if err != nil {
 		notify.Stop(backendChan)

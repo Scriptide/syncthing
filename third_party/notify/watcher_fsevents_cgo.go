@@ -10,12 +10,28 @@ package notify
 /*
 #include <CoreServices/CoreServices.h>
 #include <dispatch/dispatch.h>
+#include <stdlib.h>
 
 void gostream(uintptr_t, uintptr_t, size_t, uintptr_t, uintptr_t, uintptr_t);
 
 static FSEventStreamRef EventStreamCreate(FSEventStreamContext * context, uintptr_t info, CFArrayRef paths, FSEventStreamEventId since, CFTimeInterval latency, FSEventStreamCreateFlags flags) {
 	context->info = (void*) info;
 	return FSEventStreamCreate(NULL, (FSEventStreamCallback) gostream, context, paths, since, latency, flags);
+}
+
+// At most 8 paths; what is below them is then not reported at all.
+static Boolean EventStreamExclude(FSEventStreamRef ref, char ** paths, int n) {
+	CFMutableArrayRef a = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+	for (int i = 0; i < n; i++) {
+		CFStringRef s = CFStringCreateWithCString(NULL, paths[i], kCFStringEncodingUTF8);
+		if (s != NULL) {
+			CFArrayAppendValue(a, s);
+			CFRelease(s);
+		}
+	}
+	Boolean ok = FSEventStreamSetExclusionPaths(ref, a);
+	CFRelease(a);
+	return ok;
 }
 
 #cgo LDFLAGS: -framework CoreServices
@@ -141,6 +157,7 @@ func (s *stream) Start() error {
 	if ref == nilstream {
 		return errCreate
 	}
+	exclude(ref, s.path)
 	C.FSEventStreamSetDispatchQueue(ref, q)
 	if C.FSEventStreamStart(ref) == C.Boolean(0) {
 		C.FSEventStreamInvalidate(ref)
@@ -148,6 +165,20 @@ func (s *stream) Start() error {
 	}
 	s.ref = ref
 	return nil
+}
+
+// exclude has the stream leave out the paths of SetExclusionPaths below path.
+// It is only there to have fewer events: should it fail, they are reported.
+func exclude(ref C.FSEventStreamRef, path string) {
+	var paths []*C.char
+	for _, p := range exclusionPaths(path) {
+		cs := C.CString(p)
+		defer C.free(unsafe.Pointer(cs))
+		paths = append(paths, cs)
+	}
+	if len(paths) > 0 {
+		C.EventStreamExclude(ref, &paths[0], C.int(len(paths)))
+	}
 }
 
 // Stop stops underlying FSEventStream and unregisters it from the global dispatch queue.
